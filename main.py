@@ -5,15 +5,33 @@ import os
 
 load_dotenv()
 api_key = os.getenv("GOOGLE_API_KEY")
+
+
 # 1. Data ingestion
 from pypdf import PdfReader
+from io import BytesIO
 
 def get_pdf_text(pdf_docs):
     text = ""
     for pdf in pdf_docs:
-        pdfreader = PdfReader(pdf)
-        for page in pdfreader.pages:
-            text+=page.extract_text()
+        # Case 1: Streamlit's UploadedFile
+        if hasattr(pdf, "read"):
+            pdf_bytes = pdf.read()
+        # Case 2: raw bytes already
+        elif isinstance(pdf, bytes):
+            pdf_bytes = pdf
+        else:
+            raise ValueError("Unsupported PDF input type")
+
+        # Wrap into BytesIO so pypdf can seek()
+        pdf_file = BytesIO(pdf_bytes)
+
+        try:
+            pdf_reader = PdfReader(pdf_file)
+            for page in pdf_reader.pages:
+                text += page.extract_text() or ""
+        except Exception as e:
+            print(f"❌ Failed to read PDF: {e}")
     return text
 
 # 2. Text Splitting
@@ -32,8 +50,11 @@ from langchain.vectorstores import FAISS
 
 
 def get_vectorestore(chunks):
+    # if not chunks:
+    #     st.error("Error: The PDF file appears to be empty or could not be read. Please check the file and try again.")
+    #     return None  # Or handle the error as appropriate
     embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001") 
-    vectorestore = FAISS.from_texts(chunks, embedding=embeddings)
+    vectorestore = FAISS.from_texts(chunks,embedding=embeddings)
     vectorestore.save_local("Faiss.index")
 
 # 4. Prompting,Model,Chain
@@ -56,32 +77,32 @@ def get_convesation():
         template=template
     )
     model = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.4)
-    chain = load_qa_chain(prompt,llm=model, chain_type=["stuff"])
+    chain = load_qa_chain(model, chain_type="stuff", prompt=prompt)
 
     return chain
 
 # 5. User Input,chain,Retrieval
 def user_input(user_question):
     embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
-    db = FAISS.load_local("Faiss.index",embeddings)
+    db = FAISS.load_local("Faiss.index",embeddings,allow_dangerous_deserialization=True)
     docs = db.similarity_search(user_question)
 
     chain = get_convesation()
 
-    response = chain(
-        {"input_documents":docs, "user_question":user_question},
-        return_only_output = True
+    response = chain.invoke(
+        {"input_documents":docs, "question":user_question},
+        #return_only_output = True
 
     )
     print(response)
-    st.write("Reply :",response["output_expected"])
+    st.write("Reply :",response["output_text"])
 
 
 # 6. Streamlit App
 def main():
     st.set_page_config(page_title="pdfGPT",page_icon=":books:")
     st.header("pdfGPT:books:")
-    st.chat_input("Ask your pdfs")
+    user_question = st.chat_input("Ask your pdfs")
 
     if user_question:
         user_input(user_question)
@@ -89,7 +110,15 @@ def main():
 
     with st.sidebar:
         st.title("Menu:")
-        st.file_uploader("First Upload your documents here")
+        pdf_docs = st.file_uploader("First Upload your documents here",accept_multiple_files=True, type=["pdf"])
+
+        if st.button("Submit & Process"):
+                with st.spinner("processing..."):
+                    raw_text = get_pdf_text(pdf_docs)
+                    text_chunks = get_chunks(raw_text)
+                    get_vectorestore(text_chunks)
+                    st.success("Done")
+
 
 
 
