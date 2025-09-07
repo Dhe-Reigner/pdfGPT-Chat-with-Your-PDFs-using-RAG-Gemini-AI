@@ -1,0 +1,7 @@
+streamlit
+google-generativeAI
+langchain
+dotenv
+faiss-cpu
+pypdf
+PyPDF2
