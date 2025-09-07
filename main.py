@@ -1,0 +1,97 @@
+####### RAG PIPELINE########
+import streamlit as st
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+api_key = os.getenv("GOOGLE_API_KEY")
+# 1. Data ingestion
+from pypdf import PdfReader
+
+def get_pdf_text(pdf_docs):
+    text = ""
+    for pdf in pdf_docs:
+        pdfreader = PdfReader(pdf)
+        for page in pdfreader.pages:
+            text+=page.extract_text()
+    return text
+
+# 2. Text Splitting
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+
+def get_chunks(text):
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size = 1000, chunk_overlap=100
+    )
+    chunks = text_splitter.split_text(text)
+    return chunks
+
+# 3. Embeddings and Vectorstores
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain.vectorstores import FAISS
+
+
+def get_vectorestore(chunks):
+    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001") 
+    vectorestore = FAISS.from_texts(chunks, embedding=embeddings)
+    vectorestore.save_local("Faiss.index")
+
+# 4. Prompting,Model,Chain
+from langchain_core.prompts import PromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain.chains.question_answering import load_qa_chain
+
+def get_convesation():
+    template = """You should answer the questions according to the context provided.
+    Generate all the appropriate answers by fetching all the details related to the questions 
+    from the context provided.
+    
+    context{context}
+    question{question}
+
+    Answer:
+    """
+    prompt = PromptTemplate(
+        input_variables=["context", "question"],
+        template=template
+    )
+    model = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.4)
+    chain = load_qa_chain(prompt,llm=model, chain_type=["stuff"])
+
+    return chain
+
+# 5. User Input,chain,Retrieval
+def user_input(user_question):
+    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
+    db = FAISS.load_local("Faiss.index",embeddings)
+    docs = db.similarity_search(user_question)
+
+    chain = get_convesation()
+
+    response = chain(
+        {"input_documents":docs, "user_question":user_question},
+        return_only_output = True
+
+    )
+    print(response)
+    st.write("Reply :",response["output_expected"])
+
+
+# 6. Streamlit App
+def main():
+    st.set_page_config(page_title="pdfGPT",page_icon=":books:")
+    st.header("pdfGPT:books:")
+    st.chat_input("Ask your pdfs")
+
+    if user_question:
+        user_input(user_question)
+    
+
+    with st.sidebar:
+        st.title("Menu:")
+        st.file_uploader("First Upload your documents here")
+
+
+
+if __name__=="__main__":
+    main()
