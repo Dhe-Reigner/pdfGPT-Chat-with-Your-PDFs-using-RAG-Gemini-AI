@@ -5,3 +5,4 @@ dotenv
 faiss-cpu
 pypdf
 PyPDF2
+langchain-google-genai
